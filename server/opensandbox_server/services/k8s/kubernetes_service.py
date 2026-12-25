@@ -112,7 +112,7 @@ from opensandbox_server.services.k8s.workload_access import (
     _get_owned_workload_or_404,
     _workload_labels,
 )
-from opensandbox_server.services.sandbox_service import SandboxService
+from opensandbox_server.services.sandbox_service import SandboxService, sandbox_id_exists_error
 from opensandbox_server.services.validators import (
     ensure_credential_proxy_configured,
     ensure_entrypoint,
@@ -1304,7 +1304,9 @@ class KubernetesSandboxService(
         self._ensure_idle_policy_support(request)
         self._ensure_execd_auth_env_allowed(request)
 
-        sandbox_id = self.generate_sandbox_id()
+        sandbox_id = request.sandbox_id or self.generate_sandbox_id()
+        # Of the workload this call created, once that is known.
+        created_uid: Optional[str] = None
 
         created_at = datetime.now(timezone.utc)
 
@@ -1325,6 +1327,12 @@ class KubernetesSandboxService(
                 return
             rollback_attempted = True
             try:
+                if request.sandbox_id:
+                    # Another request with this ID may have created the workload that is there now.
+                    current = self.workload_provider.get_workload(sandbox_id, self._resolve_namespace())
+                    if current and (not created_uid or current["metadata"].get("uid") != created_uid):
+                        logger.info(f"Leaving sandbox {sandbox_id}: this request is not known to have created it")
+                        return
                 self.workload_provider.delete_workload(sandbox_id, self._resolve_namespace())
             except Exception as exc:
                 workload_absent = _is_not_found_error(exc)
@@ -1351,6 +1359,10 @@ class KubernetesSandboxService(
             )
             pool_manifest = validated_pool if isinstance(validated_pool, dict) else None
             self._ensure_network_policy_support(request)
+            if request.sandbox_id and await asyncio.to_thread(
+                self.workload_provider.get_workload, sandbox_id, self._resolve_namespace()
+            ):
+                raise sandbox_id_exists_error(sandbox_id)
 
             tenant = get_current_tenant()
             resolved_ns = self._resolve_namespace()
@@ -1405,11 +1417,16 @@ class KubernetesSandboxService(
                     egress_signing_private_pem=context.egress_signing_private_pem,
                 )
                 context.egress_signing_private_pem = None
+                created_uid = workload_info.get("uid")
             except ValueError:
                 # Preflight failed; no CR. PVCs are safe to sweep.
                 workload_left_alive = False
                 raise
             except Exception as create_ex:
+                if request.sandbox_id and isinstance(create_ex, ApiException) and create_ex.status == 409:
+                    # Kubernetes decides which of two requests with the same ID wins. The workload and
+                    # the claims labeled with the ID are the other one's.
+                    raise sandbox_id_exists_error(sandbox_id) from create_ex
                 quota_error_message = _quota_rejection_message(create_ex)
                 await _finish_kubernetes_write(rollback_workload)
                 if quota_error_message:
@@ -1482,13 +1499,17 @@ class KubernetesSandboxService(
                 return response
 
             except BaseException as e:
+                if request.sandbox_id and isinstance(e, asyncio.CancelledError):
+                    raise
                 if workload_left_alive:
                     logger.error(f"Creation failed, cleaning up sandbox {sandbox_id}: {e}")
                     await _finish_kubernetes_write(rollback_workload)
                 raise
 
         except asyncio.CancelledError:
-            if workload_left_alive:
+            # The server stops, or the client is gone. A caller that chose the ID goes on with the
+            # sandbox or deletes it. Without that nobody would.
+            if workload_left_alive and not request.sandbox_id:
                 await _finish_kubernetes_write(rollback_workload)
             raise
         except HTTPException:

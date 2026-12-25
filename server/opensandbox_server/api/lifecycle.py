@@ -141,9 +141,20 @@ async def create_sandbox(
         with snapshot_restore_inflight(request.snapshot_id, template_id=request.template_id):
             if not (request.template_id or "").strip():
                 request = await resolve_sandbox_image_from_request(request)
+            if request.sandbox_id and request.resolved_snapshot_backend == "fsb":
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail={
+                        "code": SandboxErrorCodes.INVALID_PARAMETER,
+                        "message": "sandboxId is not supported for fast-sandbox snapshots.",
+                    },
+                )
             return await sandbox_service.create_sandbox(request)
 
-    result = await run_create_with_disconnect_rollback(http_request, sandbox_service, _create)
+    # A caller that chose the ID can find the sandbox without the response, and may already be asking
+    # for it again: do not delete it under them when this connection breaks.
+    rollback_on = None if request.sandbox_id else http_request
+    result = await run_create_with_disconnect_rollback(rollback_on, sandbox_service, _create)
     if isinstance(result, Response):
         return result
     if response is not None:

@@ -289,6 +289,34 @@ async def test_create_sandbox_orders_lifecycle_calls_sent_while_provisioning(moc
 
 @pytest.mark.asyncio
 @patch("opensandbox_server.services.docker.docker_service.docker")
+async def test_create_sandbox_with_an_id_that_exists_changes_nothing(mock_docker):
+    sandbox_id = "3f2b8c1e-9d47-4a6b-8e15-7c0d2f9a4b63"
+    existing = MagicMock()
+    existing.attrs = {"Config": {"Labels": {SANDBOX_ID_LABEL: sandbox_id}}}
+    mock_client = MagicMock()
+    mock_client.containers.get.return_value = existing
+    mock_docker.from_env.return_value = mock_client
+
+    service = DockerSandboxService(config=_app_config())
+    request = CreateSandboxRequest(
+        sandboxId=sandbox_id,
+        image=ImageSpec(uri="python:3.11"),
+        timeout=120,
+        resourceLimits=ResourceLimits(root={}),
+        entrypoint=["python"],
+    )
+    with pytest.raises(HTTPException) as refused:
+        await service.create_sandbox(request)
+
+    assert refused.value.status_code == 409
+    assert refused.value.detail["code"] == "SANDBOX::ID_EXISTS"
+    mock_client.api.create_container.assert_not_called()
+    existing.remove.assert_not_called()
+    mock_client.api.remove_volume.assert_not_called()
+
+
+@pytest.mark.asyncio
+@patch("opensandbox_server.services.docker.docker_service.docker")
 async def test_create_sandbox_orders_delete_sent_while_provisioning(mock_docker, tmp_path):
     """A delete sent while create is still provisioning must wait until create finishes.
 

@@ -22,6 +22,7 @@ for request/response validation and serialization.
 import ipaddress
 from datetime import datetime
 from typing import Dict, List, Literal, Optional
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, RootModel, field_validator, model_validator
 from pydantic.alias_generators import to_camel
@@ -1142,6 +1143,18 @@ class CreateSandboxRequest(BaseModel):
     _resolved_snapshot_manifest_ref: Optional[str] = PrivateAttr(default=None)
     _resolved_snapshot_artifact_digest: Optional[str] = PrivateAttr(default=None)
 
+    sandbox_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "Optional ID for the sandbox, chosen by the caller: a UUID version 4 in lowercase with "
+            "hyphens. The server generates one when omitted. If a sandbox with this ID exists, the "
+            "request fails with 409 and leaves that sandbox alone, so a create whose response was "
+            "lost can be sent again. A create with an ID is not rolled back when the client "
+            "disconnects or the server stops: look the sandbox up by its ID. Not supported for "
+            "fast-sandbox."
+        ),
+        json_schema_extra={"example": "3f2b8c1e-9d47-4a6b-8e15-7c0d2f9a4b63"},
+    )
     image: Optional[ImageSpec] = Field(
         default=None,
         description="Container image specification for the sandbox",
@@ -1270,6 +1283,19 @@ class CreateSandboxRequest(BaseModel):
         ),
     )
 
+    @field_validator("sandbox_id")
+    @classmethod
+    def validate_sandbox_id(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        try:
+            parsed = UUID(value)
+        except ValueError:
+            parsed = None
+        if parsed is None or parsed.version != 4 or str(parsed) != value:
+            raise ValueError("must be a UUID version 4 in lowercase with hyphens")
+        return value
+
     @model_validator(mode="after")
     def validate_source_and_entrypoint(self) -> "CreateSandboxRequest":
         if self.env and OPENSANDBOX_LIFECYCLE in self.env:
@@ -1284,6 +1310,7 @@ class CreateSandboxRequest(BaseModel):
         # create time per OSEP-0022.
         if self.template_id is not None and self.template_id.strip():
             conflicts = {
+                "sandboxId": self.sandbox_id is not None,
                 "image": self.image is not None,
                 "snapshotId": bool((self.snapshot_id or "").strip()),
                 "entrypoint": self.entrypoint is not None,

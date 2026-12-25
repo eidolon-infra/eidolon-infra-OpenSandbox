@@ -2438,6 +2438,18 @@ components:
 
         **Note**: API Key authentication is required via the `OPEN-SANDBOX-API-KEY` header.
       properties:
+        sandboxId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+          description: |
+            Optional ID for the sandbox, chosen by the caller: a UUID version 4 in
+            lowercase with hyphens. The server generates one when omitted.
+            If a sandbox with this ID exists, the request fails with 409
+            (`SANDBOX::ID_EXISTS`) and leaves that sandbox alone, so a create whose
+            response was lost can be sent again. A create with an ID is not rolled
+            back when the client disconnects or the server stops: look the sandbox
+            up by its ID. Not supported for fast-sandbox.
+
         image:
           $ref: '#/components/schemas/ImageSpec'
           description: |
