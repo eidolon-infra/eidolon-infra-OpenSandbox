@@ -27,6 +27,8 @@ controller:
     pullPolicy: IfNotPresent
     # -- Overrides the image tag whose default is the chart appVersion
     tag: ""
+    # -- Image digest (sha256:...). When set, it decides which image runs, whatever the tag points to.
+    digest: ""
 
   # -- Number of controller replicas
   replicaCount: 1

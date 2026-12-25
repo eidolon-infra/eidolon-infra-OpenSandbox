@@ -352,6 +352,26 @@ class HelmOptionsTests(unittest.TestCase):
             },
         )
 
+    def test_image_digest(self) -> None:
+        digest = "sha256:" + "0" * 64
+        for chart, values, name in (
+            ("server", "server", "opensandbox-server"),
+            ("controller", "controller", "opensandbox-controller-manager"),
+        ):
+            for image, expected in (
+                ({"tag": "abc"}, "registry.invalid/img:abc"),
+                ({"tag": "abc", "digest": digest}, f"registry.invalid/img:abc@{digest}"),
+                ({"tag": "1.2.3", "digest": digest}, f"registry.invalid/img:v1.2.3@{digest}"),
+            ):
+                with self.subTest(chart=chart, image=image):
+                    rendered = objects(
+                        CHARTS / chart,
+                        {values: {"image": {"repository": "registry.invalid/img", **image}}},
+                    )
+                    self.assertEqual(
+                        container(deployment(rendered, name))["image"], expected
+                    )
+
     def test_server_strategy_with_legacy_values(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             chart = Path(directory) / "server"

@@ -45,6 +45,8 @@ server:
     # -- Server image tag. Empty uses the release-<appVersion> image tag
     # published for this chart version.
     tag: ""
+    # -- Server image digest (sha256:...). When set, it decides which image runs, whatever the tag points to.
+    digest: ""
 
   # -- Number of server replicas. Keep one active server; multi-replica HA is not supported yet.
   replicaCount: 1

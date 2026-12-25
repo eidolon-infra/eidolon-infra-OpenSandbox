@@ -80,6 +80,7 @@ Explicit tags pass through; plain semver keeps the legacy 'v' prefix.
 {{- $finalTag = printf "v%s" $tag }}
 {{- end }}
 {{- printf "%s:%s" .Values.server.image.repository $finalTag }}
+{{- with .Values.server.image.digest }}{{ printf "@%s" . }}{{ end }}
 {{- end }}
 
 {{/*
