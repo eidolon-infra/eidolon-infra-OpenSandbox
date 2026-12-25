@@ -739,7 +739,7 @@ spec:
         body = mock_k8s_client.create_custom_object.call_args.kwargs["body"]
         env_vars = body["spec"]["template"]["spec"]["containers"][0]["env"]
 
-        assert len(env_vars) == 4
+        assert len(env_vars) == 6
         env_dict = {e["name"]: e["value"] for e in env_vars}
         assert env_dict["FOO"] == "bar"
         assert env_dict["BAZ"] == "qux"
@@ -2576,6 +2576,7 @@ class TestBatchSandboxProviderEgress:
         assert {
             "name": OPENSANDBOX_RUNTIME_VOLUME_NAME,
             "mountPath": OPENSANDBOX_RUNTIME_MOUNT_PATH,
+            "readOnly": True,
         } in main["volumeMounts"]
         assert {
             "name": OPENSANDBOX_RUNTIME_VOLUME_NAME,

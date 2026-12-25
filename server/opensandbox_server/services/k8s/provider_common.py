@@ -51,6 +51,16 @@ _GPU_RESOURCE_LIMIT_KEY = "gpu"
 # (e.g. amd.com/gpu, gpu.intel.com/i915) can be added as a follow-up.
 _K8S_NVIDIA_GPU_RESOURCE = "nvidia.com/gpu"
 
+# The runtime volume is read-only in the sandbox container: writes to it would
+# escape the container's storage limit. What bootstrap.sh and execd write at
+# startup goes to paths that count against that limit instead. execd keeps its
+# own directory at 0700, so the CA bundle, which every user in the container
+# reads, needs a separate one.
+_SANDBOX_WRITABLE_PATH_ENV = {
+    "EXECD_ENVS": "/tmp/opensandbox-execd/.env",
+    "OPENSANDBOX_MERGED_CA_PATH": "/tmp/opensandbox-ca/merged-ca-certificates.pem",
+}
+
 # resourceLimits disk-quota aliases, resolved with the same precedence as the
 # Docker runtime (_resolve_resource_limits) and the Windows profile
 # (windows_common). Kubernetes only accepts the canonical container resource
@@ -180,6 +190,7 @@ def _build_main_container(
     image_pull_policy: Optional[str] = None,
     resource_requests: Optional[Dict[str, str]] = None,
 ) -> V1Container:
+    env = {**_SANDBOX_WRITABLE_PATH_ENV, **env}
     env_vars = [V1EnvVar(name=k, value=v) for k, v in env.items()]
     env_vars.append(V1EnvVar(name="EXECD", value="/opt/opensandbox/execd"))
 
@@ -200,6 +211,7 @@ def _build_main_container(
         V1VolumeMount(
             name="opensandbox-bin",
             mount_path="/opt/opensandbox",
+            read_only=True,
         )
     ]
 
@@ -261,7 +273,11 @@ def _container_to_dict(container: V1Container) -> Dict[str, Any]:
             result["resources"]["requests"] = container.resources.requests
     if container.volume_mounts:
         result["volumeMounts"] = [
-            {"name": vm.name, "mountPath": vm.mount_path}
+            {
+                "name": vm.name,
+                "mountPath": vm.mount_path,
+                **({"readOnly": True} if vm.read_only else {}),
+            }
             for vm in container.volume_mounts
         ]
     if container.security_context:

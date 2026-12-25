@@ -15,8 +15,12 @@
 import pytest
 from fastapi import HTTPException
 
+from opensandbox_server.api.schema import ImageSpec
 from opensandbox_server.services.constants import SandboxErrorCodes
 from opensandbox_server.services.k8s.provider_common import (
+    _build_execd_init_container,
+    _build_main_container,
+    _container_to_dict,
     _translate_resource_limits_for_k8s,
     _workload_platform_constraint_scope,
 )
@@ -157,3 +161,31 @@ def test_platform_constraint_scope_pod_template_key_alias():
         workload, "podTemplate", _analyzer
     )
     assert has_platform is True
+
+
+def _main_container(env):
+    return _container_to_dict(
+        _build_main_container(ImageSpec(uri="python:3.11"), ["/bin/sh"], env, {})
+    )
+
+
+def test_runtime_volume_is_read_only_for_the_sandbox_and_writable_for_the_installer():
+    init = _container_to_dict(_build_execd_init_container("execd:test", None))
+    mount = {"name": "opensandbox-bin", "mountPath": "/opt/opensandbox"}
+    assert _main_container({})["volumeMounts"] == [{**mount, "readOnly": True}]
+    assert init["volumeMounts"] == [mount]
+
+
+def test_startup_files_go_outside_the_runtime_volume_unless_the_request_says_where():
+    defaults = {e["name"]: e["value"] for e in _main_container({})["env"]}
+    assert defaults["EXECD_ENVS"] == "/tmp/opensandbox-execd/.env"
+    assert (
+        defaults["OPENSANDBOX_MERGED_CA_PATH"]
+        == "/tmp/opensandbox-ca/merged-ca-certificates.pem"
+    )
+
+    requested = {"EXECD_ENVS": "/custom/.env", "OPENSANDBOX_MERGED_CA_PATH": "/custom/ca.pem"}
+    env = _main_container(requested)["env"]
+    assert sorted((e["name"], e["value"]) for e in env if e["name"] in requested) == sorted(
+        requested.items()
+    )

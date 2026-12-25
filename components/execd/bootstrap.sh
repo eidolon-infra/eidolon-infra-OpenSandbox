@@ -881,6 +881,11 @@ EXECD="${EXECD:=/opt/opensandbox/execd}"
 if [ -z "${EXECD_ENVS:-}" ]; then
 	EXECD_ENVS="/opt/opensandbox/.env"
 fi
+# execd keeps command output in this directory too, and refuses to start unless
+# it is 0700 and owned by its own uid.
+if [ "${EXECD_ENVS%/*}" = "/tmp/opensandbox-execd" ] && [ ! -d "${EXECD_ENVS%/*}" ]; then
+	mkdir -p -m 700 "${EXECD_ENVS%/*}" 2>/dev/null || true
+fi
 if [ ! -d "${EXECD_ENVS%/*}" ] && ! mkdir -p "$(dirname "$EXECD_ENVS")" 2>/dev/null; then
 	echo "warning: failed to create dir for EXECD_ENVS=$EXECD_ENVS" >&2
 fi

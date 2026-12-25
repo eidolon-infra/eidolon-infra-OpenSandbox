@@ -65,12 +65,29 @@ func TestDefaultConfig(t *testing.T) {
 	t.Setenv("NODE_EXTRA_CA_CERTS", "/custom/mitm-ca.pem")
 
 	cfg := DefaultConfig()
-	require.Equal(t, DefaultStateDir, cfg.StateDir)
+	require.Equal(t, "/custom/ca", cfg.StateDir)
 	require.Equal(t, DefaultTrustAnchorDir, cfg.TrustAnchorDir)
 	require.Equal(t, "/custom/merged.pem", cfg.PreinstalledBundlePath)
 	require.NotEmpty(t, cfg.SystemBundlePaths)
 	require.Equal(t, "/custom/mitm-ca.pem", cfg.PreinstalledCertPaths[0])
 	require.Equal(t, []string{"/custom/mitm-ca.pem"}, cfg.InheritExtraCAPaths)
+}
+
+func TestDefaultConfigStateDirFollowsMergedBundle(t *testing.T) {
+	for _, tc := range []struct{ name, merged, stateDir string }{
+		{"unset", "", DefaultStateDir},
+		{"set", "/tmp/opensandbox-ca/merged-ca-certificates.pem", "/tmp/opensandbox-ca/ca"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("OPENSANDBOX_MERGED_CA_PATH", tc.merged)
+			// execd's own extra bundle must not be inherited as the user's.
+			t.Setenv("NODE_EXTRA_CA_CERTS", tc.stateDir+"/extra.pem")
+
+			cfg := DefaultConfig()
+			require.Equal(t, tc.stateDir, cfg.StateDir)
+			require.Empty(t, cfg.InheritExtraCAPaths)
+		})
+	}
 }
 
 func TestParsePEMBundle(t *testing.T) {

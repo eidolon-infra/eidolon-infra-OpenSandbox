@@ -43,7 +43,7 @@ const (
 	// DefaultStateDir holds the runtime CA state, pristine base bundle copy,
 	// and published combined/extra bundles under /opt/opensandbox (matching
 	// bootstrap.sh's CA paths and Landlock's read-only /opt protection for
-	// user workloads).
+	// user workloads). It applies while OPENSANDBOX_MERGED_CA_PATH is unset.
 	DefaultStateDir = "/opt/opensandbox/ca"
 
 	// DefaultTrustAnchorDir is the Debian/Ubuntu/Alpine local CA directory
@@ -54,6 +54,7 @@ const (
 	managedCertSuffix       = ".crt"
 	pemBlockTypeCertificate = "CERTIFICATE"
 
+	stateDirName       = "ca"
 	stateFileName      = "state.json"
 	baseBundleFileName = "base-bundle.pem"
 	bundleFileName     = "bundle.pem"
@@ -123,19 +124,24 @@ func DefaultConfig() Config {
 	}
 	preinstalledCerts = append(preinstalledCerts, defaultPreinstalledCertPaths...)
 
+	// Setting OPENSANDBOX_MERGED_CA_PATH also moves the state directory next to
+	// that file: it is set when /opt/opensandbox is not writable.
+	stateDir := DefaultStateDir
 	mergedBundle := strings.TrimSpace(os.Getenv("OPENSANDBOX_MERGED_CA_PATH"))
 	if mergedBundle == "" {
 		mergedBundle = defaultPreinstalledMergedBundlePath
+	} else {
+		stateDir = filepath.Join(filepath.Dir(mergedBundle), stateDirName)
 	}
 
 	var inheritExtra []string
 	if existingExtra := strings.TrimSpace(os.Getenv("NODE_EXTRA_CA_CERTS")); existingExtra != "" &&
-		filepath.Clean(existingExtra) != filepath.Join(DefaultStateDir, extraFileName) {
+		filepath.Clean(existingExtra) != filepath.Join(stateDir, extraFileName) {
 		inheritExtra = append(inheritExtra, existingExtra)
 	}
 
 	return Config{
-		StateDir:               DefaultStateDir,
+		StateDir:               stateDir,
 		SystemBundlePaths:      append([]string(nil), defaultSystemBundlePaths...),
 		TrustAnchorDir:         DefaultTrustAnchorDir,
 		PreinstalledCertPaths:  preinstalledCerts,

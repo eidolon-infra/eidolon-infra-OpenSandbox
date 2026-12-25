@@ -146,4 +146,22 @@ fi
 test "$(cat "$env_file")" = preserved
 echo "PASS: init avoids redundant helpers and preserves the env file"
 
+# execd refuses to start unless the directory it shares with EXECD_ENVS is 0700
+# and its own. Point the fixed path into TESTDIR to leave the host's /tmp alone.
+private_dir="$TESTDIR/no-tmp-yet/opensandbox-execd"
+sed "s#/tmp/opensandbox-execd#$private_dir#g" "$BOOTSTRAP" > "$TESTDIR/bootstrap.sh"
+chmod +x "$TESTDIR/bootstrap.sh"
+(
+    umask 022
+    EXECD_INIT=1 EXECD=/bin/echo EXECD_ENVS="$private_dir/.env" "$TESTDIR/bootstrap.sh" true >/dev/null
+)
+test -f "$private_dir/.env"
+test -O "$private_dir"
+private_mode="$(ls -ld "$private_dir" | cut -c1-10)"
+if [ "$private_mode" != "drwx------" ]; then
+    echo "FAIL: execd directory mode = $private_mode, want drwx------ (uid $(id -u))"
+    exit 1
+fi
+echo "PASS: uid $(id -u) gets a private execd directory"
+
 echo "=== all init-mode bootstrap contract tests passed ==="
