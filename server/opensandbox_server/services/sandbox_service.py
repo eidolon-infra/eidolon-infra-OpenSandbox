@@ -17,7 +17,7 @@ import socket
 from typing import Optional
 from uuid import uuid4
 
-from fastapi import HTTPException
+from fastapi import HTTPException, status
 
 from opensandbox_server.api.schema import (
     CreateSandboxRequest,
@@ -36,6 +36,20 @@ from opensandbox_server.services.validators import (
     RESERVED_METADATA_LABEL_PREFIXES,
     ensure_valid_port,
 )
+
+
+SANDBOX_ID_EXISTS = "SANDBOX::ID_EXISTS"
+
+
+def sandbox_id_exists_error(sandbox_id: str) -> HTTPException:
+    """The caller chose an ID that a sandbox has. Says nothing about who created it or how."""
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={
+            "code": SANDBOX_ID_EXISTS,
+            "message": f"Sandbox {sandbox_id} already exists.",
+        },
+    )
 
 
 class SandboxService(ABC):

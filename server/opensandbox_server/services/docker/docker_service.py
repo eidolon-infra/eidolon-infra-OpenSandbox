@@ -120,7 +120,7 @@ from opensandbox_server.services.helpers import (
     validate_upstream_proxy_request,
 )
 from opensandbox_server.services.docker.ossfs_mixin import OSSFSMixin
-from opensandbox_server.services.sandbox_service import SandboxService
+from opensandbox_server.services.sandbox_service import SandboxService, sandbox_id_exists_error
 from opensandbox_server.services.runtime_resolver import SecureRuntimeResolver
 from opensandbox_server.services.snapshot_restore import resolve_sandbox_image_from_request
 from opensandbox_server.services.validators import (
@@ -687,12 +687,22 @@ class DockerSandboxService(DockerDiagnosticsMixin, DockerRuntimeMixin, DockerVol
         self,
         request: CreateSandboxRequest,
     ) -> tuple[str, datetime, Optional[datetime]]:
-        sandbox_id = self.generate_sandbox_id()
+        sandbox_id = request.sandbox_id or self.generate_sandbox_id()
         created_at = datetime.now(timezone.utc)
         expires_at = None
         if request.timeout is not None:
             expires_at = calculate_expiration_or_raise(created_at, request.timeout)
         return sandbox_id, created_at, expires_at
+
+    def _ensure_sandbox_id_unused(self, sandbox_id: str) -> None:
+        """Refuse an ID that a sandbox has. The caller must hold its lifecycle lock."""
+        try:
+            self._get_container_by_sandbox_id(sandbox_id)
+        except HTTPException as exc:
+            if exc.status_code == status.HTTP_404_NOT_FOUND:
+                return
+            raise
+        raise sandbox_id_exists_error(sandbox_id)
 
     async def create_sandbox(self, request: CreateSandboxRequest) -> CreateSandboxResponse:
         if request.lifecycle is not None and request.lifecycle.idle_policy is not None:
@@ -785,6 +795,8 @@ class DockerSandboxService(DockerDiagnosticsMixin, DockerRuntimeMixin, DockerVol
                 # ends, so a delete, renew or pause sent meanwhile runs after
                 # create instead of racing its remaining steps.
                 with self._sandbox_lifecycle_lock(sandbox_id):
+                    if request.sandbox_id:
+                        self._ensure_sandbox_id_unused(sandbox_id)
                     result = self._provision_sandbox(
                         sandbox_id, request, created_at, expires_at, resource_limits,
                         pvc_inspect_cache, auto_created_volumes,
@@ -831,6 +843,8 @@ class DockerSandboxService(DockerDiagnosticsMixin, DockerRuntimeMixin, DockerVol
         try:
             return await future
         except asyncio.CancelledError:
+            if request.sandbox_id:
+                raise  # The caller knows the ID and goes on with the sandbox, or deletes it.
             with state_lock:
                 cancelled = True
                 already_provisioned = provisioned

@@ -739,7 +739,41 @@ def test_create_sandbox_pool_only_passes_resolution_untouched(
     assert calls[0].extensions == {"poolRef": "pool-a"}
 
 
-@pytest.mark.parametrize("mode", ["mid_flight", "late_race"])
+@pytest.mark.parametrize("sandbox_id", [
+    "sandbox-1",
+    "3F2B8C1E-9D47-4A6B-8E15-7C0D2F9A4B63",
+    "3f2b8c1e9d474a6b8e157c0d2f9a4b63",
+    "3f2b8c1e-9d47-1a6b-8e15-7c0d2f9a4b63",
+    "fsb-3f2b8c1e-9d47-4a6b-8e15-7c0d2f9a4b63",
+    "",
+])
+def test_create_sandbox_rejects_malformed_id(
+    client: TestClient, auth_headers: dict, sample_sandbox_request: dict, monkeypatch, sandbox_id: str
+) -> None:
+    class StubService:
+        @staticmethod
+        async def create_sandbox(request):
+            raise AssertionError("must not reach the service")
+
+    monkeypatch.setattr(lifecycle, "sandbox_service", StubService())
+    response = client.post(
+        "/v1/sandboxes", headers=auth_headers, json=sample_sandbox_request | {"sandboxId": sandbox_id}
+    )
+    assert response.status_code == 400
+    assert "sandboxId: " in response.json()["message"]
+
+
+def test_create_sandbox_rejects_id_for_fast_sandbox(client: TestClient, auth_headers: dict) -> None:
+    response = client.post(
+        "/v1/sandboxes",
+        headers=auth_headers,
+        json={"templateId": "t", "timeout": 60, "sandboxId": "3f2b8c1e-9d47-4a6b-8e15-7c0d2f9a4b63"},
+    )
+    assert response.status_code == 400
+    assert "templateId cannot be combined with: sandboxId" in response.json()["message"]
+
+
+@pytest.mark.parametrize("mode", ["mid_flight", "late_race", "chosen_id"])
 def test_create_sandbox_client_disconnect_rolls_back_and_skips_history(
     mode: str,
     auth_headers: dict,
@@ -788,7 +822,10 @@ def test_create_sandbox_client_disconnect_rolls_back_and_skips_history(
             lambda bg, req, resp: history_scheduled.append(resp.id),
         )
 
-        msgs = [{"type": "http.request", "body": json.dumps(sample_sandbox_request).encode(), "more_body": False}]
+        body = dict(sample_sandbox_request)
+        if mode == "chosen_id":
+            body["sandboxId"] = "3f2b8c1e-9d47-4a6b-8e15-7c0d2f9a4b63"
+        msgs = [{"type": "http.request", "body": json.dumps(body).encode(), "more_body": False}]
 
         async def receive():
             if msgs:
@@ -820,10 +857,18 @@ def test_create_sandbox_client_disconnect_rolls_back_and_skips_history(
         if mode == "late_race":
             finish.set()
         disconnect.set()
+        if mode == "chosen_id":
+            await asyncio.sleep(0.05)
+            assert not req_task.done()
+            finish.set()
         await asyncio.wait_for(req_task, timeout=5)
         return sent
 
     sent_events = asyncio.run(run())
+    if mode == "chosen_id":  # goes on, for the caller to find
+        assert rollbacks == []
+        assert history_scheduled == ["fsb-late-race"]
+        return
     expected = ["cancelled:fsb-orphan"] if mode == "mid_flight" else ["deleted:fsb-late-race"]
     assert rollbacks == expected
     assert history_scheduled == []
