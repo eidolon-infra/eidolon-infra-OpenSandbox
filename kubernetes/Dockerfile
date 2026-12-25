@@ -28,7 +28,14 @@ ARG CGO_CXXFLAGS=
 ARG CGO_LDFLAGS=
 
 WORKDIR /workspace
-RUN apk add --no-cache git
+# Optional Alpine mirror host for restricted build networks (e.g.
+# mirrors.aliyun.com); empty keeps the default sources. Their host and path
+# differ between Alpine releases, so both are replaced.
+ARG APK_MIRROR=
+RUN if [ -n "${APK_MIRROR}" ]; then \
+        sed -i "s|https*://[^/]*/\(alpine/\)*|https://${APK_MIRROR}/alpine/|" /etc/apk/repositories; \
+    fi \
+    && apk add --no-cache git
 COPY go.mod go.mod
 COPY go.sum go.sum
 RUN GOPROXY="${GOPROXY}" go mod download

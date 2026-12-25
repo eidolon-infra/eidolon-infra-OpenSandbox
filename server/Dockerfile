@@ -15,7 +15,12 @@
 ARG APT_MIRROR=
 
 FROM python:3.10-slim AS builder
-ARG APT_MIRROR
+
+# Optional PyPI index for restricted build networks (e.g.
+# https://mirrors.aliyun.com/pypi/simple/); empty keeps the default index.
+ARG PIP_INDEX_URL=
+ENV PIP_INDEX_URL=${PIP_INDEX_URL} \
+    UV_DEFAULT_INDEX=${PIP_INDEX_URL}
 
 # Optional: inject the release version when .git is unavailable so hatch-vcs
 # resolves the real version instead of falling back to 0.1.0.dev0. Passed by
@@ -31,19 +36,14 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
 
 WORKDIR /app
 
-RUN if [ -n "${APT_MIRROR}" ]; then \
-        sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" \
-            /etc/apt/sources.list.d/debian.sources; \
-    fi \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends curl ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir uv
 
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh
-ENV PATH="/root/.local/bin:/root/.cargo/bin:${PATH}"
-
+# `uv sync` downloads from the file URLs in uv.lock and ignores the index. The
+# exported list has the same versions and hashes and is installed from the index.
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
+RUN uv export --frozen --no-dev --no-emit-project --output-file /tmp/requirements.txt \
+    && uv venv \
+    && uv pip sync --require-hashes /tmp/requirements.txt
 
 COPY opensandbox_server ./opensandbox_server
 COPY LICENSE README.md ./

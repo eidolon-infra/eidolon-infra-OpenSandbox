@@ -51,6 +51,9 @@ fi
 if [[ -n "${APT_MIRROR:-}" ]]; then
   BUILD_ARGS+=(--build-arg "APT_MIRROR=${APT_MIRROR}")
 fi
+if [[ -n "${PIP_INDEX_URL:-}" ]]; then
+  BUILD_ARGS+=(--build-arg "PIP_INDEX_URL=${PIP_INDEX_URL}")
+fi
 
 PUSH=${PUSH:-true}
 if [ "$PUSH" == "true" ]; then

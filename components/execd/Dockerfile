@@ -29,6 +29,10 @@ ARG CXXFLAGS=
 ARG CGO_CFLAGS=
 ARG CGO_CXXFLAGS=
 ARG CGO_LDFLAGS=
+# Optional module proxy for restricted build networks; empty keeps Go's
+# environment (proxy.golang.org) untouched.
+ARG GOPROXY=
+ENV GOPROXY=${GOPROXY}
 
 # Prepare local modules to satisfy replace directives.
 COPY components/internal/go.mod components/internal/go.sum ./components/internal/
@@ -75,15 +79,25 @@ RUN CGO_ENABLED=0 GOOS=windows go build ${GOFLAGS} -trimpath -buildvcs=false \
 
 # Build static bubblewrap with musl.
 FROM alpine:latest AS bwrap-builder
-RUN apk add --no-cache git musl-dev meson ninja gcc libcap-dev libcap-static pkgconfig bash
+# Optional Alpine mirror host for restricted build networks (e.g.
+# mirrors.aliyun.com); empty keeps the default sources. Their host and path
+# differ between Alpine releases, so both are replaced.
+ARG APK_MIRROR=
+RUN if [ -n "${APK_MIRROR}" ]; then \
+        sed -i "s|https*://[^/]*/\(alpine/\)*|https://${APK_MIRROR}/alpine/|" /etc/apk/repositories; \
+    fi \
+    && apk add --no-cache git musl-dev meson ninja gcc libcap-dev libcap-static pkgconfig bash
 COPY components/execd/native/session-gate.c /build/session-gate.c
 RUN gcc -Os -static -s -Wall -Wextra -Werror \
     -o /build/opensandbox-session-gate /build/session-gate.c
 COPY components/execd/native/launcher.c /build/launcher.c
 RUN gcc -Os -static -s -Wall -Wextra -Werror \
     -o /build/opensandbox-launcher /build/launcher.c
-RUN git clone --depth 1 --branch v0.11.2 \
-    https://github.com/containers/bubblewrap /build/bwrap
+# Optional git mirror for restricted build networks. The commit of v0.11.2 is
+# checked, whichever repository it comes from.
+ARG BUBBLEWRAP_REPO=https://github.com/containers/bubblewrap
+RUN git clone --depth 1 --branch v0.11.2 "${BUBBLEWRAP_REPO}" /build/bwrap \
+    && test "$(git -C /build/bwrap rev-parse HEAD)" = 1b80120ef26a28e065e67f89bfef873f13bdd317
 WORKDIR /build/bwrap
 RUN rm /usr/lib/libcap.so /usr/lib/libcap.so.2 && \
     meson setup builddir \
@@ -113,7 +127,18 @@ ARG VERSION=dev
 ARG GIT_COMMIT=unknown
 ARG BUILD_TIME=unknown
 ARG TARGETARCH
-RUN apt-get update && apt-get install -y --no-install-recommends clang
+# Optional module proxy for restricted build networks; empty keeps Go's
+# environment (proxy.golang.org) untouched.
+ARG GOPROXY=
+ENV GOPROXY=${GOPROXY}
+# Optional Debian mirror host for restricted build networks (e.g.
+# mirrors.aliyun.com); empty keeps the default deb.debian.org sources.
+ARG APT_MIRROR=
+RUN if [ -n "${APT_MIRROR}" ]; then \
+        sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" \
+            /etc/apt/sources.list.d/debian.sources; \
+    fi \
+    && apt-get update && apt-get install -y --no-install-recommends clang
 WORKDIR /build
 COPY components/internal/go.mod components/internal/go.sum ./components/internal/
 COPY components/execd/go.mod components/execd/go.sum ./components/execd/
@@ -141,7 +166,14 @@ RUN CGO_ENABLED=0 go build -tags ebpf -trimpath -buildvcs=false \
 
 FROM alpine:latest
 
-RUN apk add --no-cache nss-tools
+# Optional Alpine mirror host for restricted build networks (e.g.
+# mirrors.aliyun.com); empty keeps the default sources. Their host and path
+# differ between Alpine releases, so both are replaced.
+ARG APK_MIRROR=
+RUN if [ -n "${APK_MIRROR}" ]; then \
+        sed -i "s|https*://[^/]*/\(alpine/\)*|https://${APK_MIRROR}/alpine/|" /etc/apk/repositories; \
+    fi \
+    && apk add --no-cache nss-tools
 
 COPY --from=bwrap-builder --chown=0:0 /build/bwrap/bwrap /usr/local/bin/bwrap
 COPY --from=bwrap-builder --chown=0:0 /build/opensandbox-session-gate /usr/local/libexec/opensandbox-session-gate
