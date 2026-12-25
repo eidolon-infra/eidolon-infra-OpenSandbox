@@ -1603,6 +1603,7 @@ class TestAgentSandboxProviderEgress:
         assert {
             "name": OPENSANDBOX_RUNTIME_VOLUME_NAME,
             "mountPath": OPENSANDBOX_RUNTIME_MOUNT_PATH,
+            "readOnly": True,
         } in main["volumeMounts"]
         assert {
             "name": OPENSANDBOX_RUNTIME_VOLUME_NAME,
